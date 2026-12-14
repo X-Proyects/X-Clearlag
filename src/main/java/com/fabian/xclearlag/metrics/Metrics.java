@@ -2,6 +2,7 @@ package com.fabian.xclearlag.metrics;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.fabian.xclearlag.utils.TPSMonitor;
 import com.fabian.xclearlag.utils.DebugLogger;
@@ -14,6 +15,7 @@ public class Metrics {
     private final TPSMonitor tpsMonitor;
     private final Map<String, Integer> recentStats = new ConcurrentHashMap<>();
     private final List<CleanupRecord> history = Collections.synchronizedList(new LinkedList<>());
+    private final AtomicInteger totalCleanups = new AtomicInteger(0);
     private static final int MAX_HISTORY = 50;
 
     public Metrics(TPSMonitor tpsMonitor) {
@@ -21,16 +23,17 @@ public class Metrics {
     }
 
     public void record(String taskName, int removed) {
-        DebugLogger.debug("Metrics", "Recorded: task=" + taskName + ", removed=" + removed + ", tps=" + String.format("%.1f", tpsMonitor.getTPS()));
+        DebugLogger.debug("Metrics", "Recorded: task=" + taskName + ", removed=" + removed + ", tps=" + String.format(Locale.ROOT, "%.1f", tpsMonitor.getTPS()));
         recentStats.merge(taskName, removed, Integer::sum);
-        
+        totalCleanups.incrementAndGet();
+
         CleanupRecord record = new CleanupRecord(
-            taskName, 
-            removed, 
-            System.currentTimeMillis(), 
+            taskName,
+            removed,
+            System.currentTimeMillis(),
             tpsMonitor.getTPS()
         );
-        
+
         synchronized (history) {
             history.add(0, record);
             if (history.size() > MAX_HISTORY) {
@@ -54,14 +57,16 @@ public class Metrics {
     }
 
     public double getAverageRemoved() {
-        if (history.isEmpty()) return 0;
-        return (double) getTotalRemoved() / history.size();
+        int runs = totalCleanups.get();
+        if (runs <= 0) return 0;
+        return (double) getTotalRemoved() / runs;
     }
 
     public void reset() {
         DebugLogger.debug("Metrics", "Metrics reset.");
         recentStats.clear();
         history.clear();
+        totalCleanups.set(0);
     }
 
     /**

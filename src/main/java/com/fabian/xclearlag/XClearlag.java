@@ -1,25 +1,47 @@
 package com.fabian.xclearlag;
 
-import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
-import org.bukkit.event.EventHandler;
-import org.bukkit.plugin.java.JavaPlugin;
-import com.fabian.xclearlag.commands.*;
-import com.fabian.xclearlag.managers.*;
-import com.fabian.xclearlag.managers.DependencyManager;
-
-import com.fabian.xclearlag.utils.*;
-import com.fabian.xclearlag.metrics.Metrics;
-import com.fabian.xclearlag.hooks.XPlaceholderExpansion;
-import com.fabian.xclearlag.utils.scheduler.*;
-import com.fabian.xclearlag.utils.DebugLogger;
+import com.fabian.xapi.XAPI;
+import com.fabian.xapi.colors.TextUtil;
+import com.fabian.xapi.listeners.CommandFilterListener;
+import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.scheduler.ServerSupport;
+import com.fabian.xapi.update.UpdateChecker;
 import com.fabian.xclearlag.api.XClearlagAPI;
+import com.fabian.xclearlag.bootstrap.XAPIBootstrapper;
+import com.fabian.xclearlag.commands.ClearExecutor;
+import com.fabian.xclearlag.commands.CommandDispatcher;
+import com.fabian.xclearlag.commands.XClearlagCommand;
+import com.fabian.xclearlag.hooks.XPlaceholderExpansion;
+import com.fabian.xclearlag.managers.BossBarManager;
+import com.fabian.xclearlag.managers.CleanupNotifier;
+import com.fabian.xclearlag.managers.ConfigManager;
+import com.fabian.xclearlag.managers.DependencyManager;
+import com.fabian.xclearlag.managers.LanguageManager;
+import com.fabian.xclearlag.managers.TaskManager;
+import com.fabian.xclearlag.managers.TpsCleanupService;
+import com.fabian.xclearlag.metrics.Metrics;
+import com.fabian.xclearlag.utils.DebugLogger;
+import com.fabian.xclearlag.utils.TPSMonitor;
+import com.fabian.xclearlag.utils.scheduler.SchedulerAdapter;
+import com.fabian.xclearlag.utils.scheduler.XAPISchedulerAdapter;
+import org.bukkit.Bukkit;
+import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.util.Arrays;
 
 /**
  * Main plugin class for X-Clearlag.
- * Refactored for modularity, custom events, and elite-level API.
+ * Fully integrated with X-API shared utilities.
  */
 public class XClearlag extends JavaPlugin {
+
+    private static final int SPIGOT_RESOURCE_ID = 132713;
+    private static final int BSTATS_SERVICE_ID = 31665;
 
     private static XClearlag instance;
 
@@ -28,15 +50,15 @@ public class XClearlag extends JavaPlugin {
     }
 
     public void logInfo(String message) {
-        getLogger().info(message);
+        XAPI.log(this, message);
     }
 
     public void logWarning(String message) {
-        getLogger().warning(message);
+        XAPI.logWarning(this, message);
     }
 
     public void logError(String message) {
-        getLogger().severe(message);
+        XAPI.logError(this, message);
     }
 
     private ConfigManager configManager;
@@ -47,19 +69,36 @@ public class XClearlag extends JavaPlugin {
     private Object tpsMonitorTask;
     private TpsCleanupService tpsCleanupService;
     private SchedulerAdapter schedulerAdapter;
-    
+
     private Metrics metricsTracker;
+    private com.fabian.xapi.metrics.Metrics bStatsMetrics;
     private CommandDispatcher commandDispatcher;
     private ClearExecutor clearExecutor;
     private BossBarManager bossBarManager;
     private CleanupNotifier cleanupNotifier;
+    private CommandFilterListener commandFilterListener;
+
+    private boolean xapiReady = false;
+
+    @Override
+    public void onLoad() {
+        this.xapiReady = XAPIBootstrapper.ensurePresent(this);
+    }
 
     @Override
     public void onEnable() {
+        if (!xapiReady) {
+            this.xapiReady = XAPIBootstrapper.ensurePresentOnEnable(this);
+        }
+        if (!xapiReady) {
+            getLogger().severe("X-API is not loaded yet. Disabling X-Clearlag until the server restarts.");
+            Bukkit.getPluginManager().disablePlugin(this);
+            return;
+        }
         instance = this;
+        DebugLogger.init(this);
 
         try {
-            // Initialize config managers first
             this.configManager = new ConfigManager(this);
             configManager.load();
             DebugLogger.debug("Config", "ConfigManager initialized");
@@ -70,11 +109,9 @@ public class XClearlag extends JavaPlugin {
             return;
         }
 
-        // Load libraries before anything else
         DebugLogger.debug("Dependency", "Initializing DependencyManager...");
         new DependencyManager(this).loadDependencies();
 
-        // Initialize remaining managers
         try {
             DebugLogger.debug("Init", "Instance set, initializing API...");
             XClearlagAPI.init(this);
@@ -96,7 +133,6 @@ public class XClearlag extends JavaPlugin {
             DebugLogger.debug("Init", "Initializing commands...");
             initCommands();
 
-            // PlaceholderAPI Integration
             if (getServer().getPluginManager().getPlugin("PlaceholderAPI") != null) {
                 new XPlaceholderExpansion(this).register();
                 DebugLogger.debug("PAPI", "PlaceholderAPI expansion registered");
@@ -111,57 +147,59 @@ public class XClearlag extends JavaPlugin {
             return;
         }
 
-        // Check for updates
+        // Always initialize UpdateChecker so /xcl update never hits NPE
+        this.updateChecker = XAPI.createUpdateChecker(this, SPIGOT_RESOURCE_ID,
+                key -> languageManager != null ? languageManager.get(key) : null);
         if (configManager.get().general.checkUpdates) {
             DebugLogger.debug("Update", "Update checker enabled, scheduling check");
-            this.updateChecker = new UpdateChecker(this);
-            schedulerAdapter.runTaskLater(() -> updateChecker.checkForUpdates(), 100L);
+            SchedulerUtil.runAsyncDelayed(this, () -> updateChecker.checkForUpdates(), 100L);
         }
 
-        // Hide own namespaced commands from tab-completion (1.13+)
-        try {
-            Class<?> eventClass = Class.forName("org.bukkit.event.player.PlayerCommandSendEvent");
-            org.bukkit.event.HandlerList handlers = (org.bukkit.event.HandlerList) eventClass
-                    .getMethod("getHandlerList").invoke(null);
-            com.fabian.xclearlag.listeners.CommandHideListener listener = new com.fabian.xclearlag.listeners.CommandHideListener();
-            handlers.register(new org.bukkit.plugin.RegisteredListener(listener, (l, event) -> {
-                if (eventClass.isInstance(event)) {
-                    listener.onCommandSend(event);
-                }
-            }, org.bukkit.event.EventPriority.NORMAL, this, false));
-            DebugLogger.debug("Init", "CommandHideListener registered (reflection)");
-        } catch (Exception ignored) {}
+        // Hide own namespaced commands from tab-completion (1.13+) via X-API CommandFilterListener
+        this.commandFilterListener = new CommandFilterListener(
+                this,
+                Arrays.asList("xclearlag", "x-clearlag"),
+                false,
+                false,
+                false,
+                false,
+                null,
+                null
+        );
+
+        // Per-chunk soft spawn limiter (controlled dynamically via config spawn-limiter.enabled)
+        getServer().getPluginManager().registerEvents(
+                new com.fabian.xclearlag.listeners.ChunkSpawnLimiterListener(configManager), this);
 
         // Register update notification listener
-        getServer().getPluginManager().registerEvents(new org.bukkit.event.Listener() {
+        getServer().getPluginManager().registerEvents(new Listener() {
             @EventHandler
-            public void onPlayerJoin(org.bukkit.event.player.PlayerJoinEvent event) {
-                org.bukkit.entity.Player player = event.getPlayer();
+            public void onPlayerJoin(PlayerJoinEvent event) {
+                Player player = event.getPlayer();
                 if (!player.isOp() && !player.hasPermission("xclearlag.admin")) return;
                 if (!getConfig().getBoolean("updates.notify-on-join", true)) return;
-                if (updateChecker == null) return;
-                if (updateChecker.isUpdateAvailable()) {
-                    DebugLogger.debug("UpdateListener", "Notifying admin " + player.getName() + " about update");
-                    String current = getDescription().getVersion();
-                    String latest = updateChecker.getLatestVersion();
-                    player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
-                            "&8[&bX-Clearlag&8] &eA new version is available: &a" + latest + " &e(current: &c" + current + "&e)"));
-                    player.sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&',
-                            "&8[&bX-Clearlag&8] &7Download it at: &f" + updateChecker.getDownloadUrl()));
-                }
+                if (updateChecker == null || !updateChecker.isUpdateAvailable()) return;
+
+                DebugLogger.debug("UpdateListener", "Notifying admin " + player.getName() + " about update");
+                String current = getDescription().getVersion();
+                String latest = updateChecker.getLatestVersion();
+                TextUtil.sendMessage(player, languageManager.getWithContext(player, "update-available",
+                        "%current%", current, "%latest%", latest));
+                TextUtil.sendMessage(player, languageManager.getWithContext(player, "update-download",
+                        "%url%", updateChecker.getDownloadUrl()));
             }
         }, this);
 
-        // Initialize bStats Metrics
         setupMetrics();
 
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8] &7----------------------------------------------"));
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8]   &aEnabled v" + getDescription().getVersion() + "! Lag is now managed."));
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
-                "&8[&bX-Clearlag&8]   &7Language: &f" + configManager.get().general.language.toUpperCase()));
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
+                "&8[&bX-Clearlag&8]   &7Language: &f" + configManager.get().general.language.toUpperCase()
+                        + " &8| &7Platform: &f" + ServerSupport.getServerType()));
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8] &7----------------------------------------------"));
     }
 
@@ -170,30 +208,27 @@ public class XClearlag extends JavaPlugin {
         tpsMonitor = new TPSMonitor();
         tpsMonitorTask = schedulerAdapter.runTaskTimer(tpsMonitor, 1L, 1L);
         DebugLogger.debug("Services", "TPSMonitor scheduled (every tick).");
-        
+
         commandDispatcher = new CommandDispatcher(this);
         bossBarManager = new BossBarManager(configManager);
         cleanupNotifier = new CleanupNotifier(languageManager, bossBarManager, getLogger());
-        
-        // 2. Functional Services
+
         metricsTracker = new Metrics(tpsMonitor);
         clearExecutor = new ClearExecutor(this, configManager);
         DebugLogger.debug("Services", "ClearExecutor and Metrics created.");
 
-        // 3. Lifecycle Managers
         DebugLogger.debug("Services", "Loading tasks...");
         taskManager.loadTasks();
-        
+
         tpsCleanupService = new TpsCleanupService(this, configManager, tpsMonitor, taskManager, schedulerAdapter);
         tpsCleanupService.start();
         DebugLogger.debug("Services", "TpsCleanupService started.");
-
     }
 
     private void initCommands() {
         DebugLogger.debug("Command", "Registering commands...");
         XClearlagCommand commandHandler = new XClearlagCommand(this);
-        org.bukkit.command.PluginCommand xclCmd = getCommand("xcl");
+        PluginCommand xclCmd = getCommand("xcl");
         if (xclCmd != null) {
             xclCmd.setExecutor(commandHandler);
             xclCmd.setTabCompleter(commandHandler);
@@ -203,23 +238,41 @@ public class XClearlag extends JavaPlugin {
     @Override
     public void onDisable() {
         DebugLogger.debug("Init", "Plugin disabling...");
-        if (taskManager != null) { taskManager.stopAll(); }
-        if (tpsCleanupService != null) { tpsCleanupService.stop(); }
-        if (tpsMonitorTask != null) { schedulerAdapter.cancelTask(tpsMonitorTask); }
-        if (bossBarManager != null) { bossBarManager.hide(); }
+        if (taskManager != null) {
+            taskManager.stopAll();
+        }
+        if (tpsCleanupService != null) {
+            tpsCleanupService.stop();
+        }
+        if (tpsMonitorTask != null) {
+            SchedulerUtil.cancelTask(tpsMonitorTask);
+            tpsMonitorTask = null;
+        }
+        if (bossBarManager != null) {
+            bossBarManager.hide();
+        }
+        if (commandFilterListener != null) {
+            commandFilterListener.unregister();
+            commandFilterListener = null;
+        }
+        if (bStatsMetrics != null) {
+            bStatsMetrics.shutdown();
+            bStatsMetrics = null;
+        }
+        DebugLogger.shutdown(this);
 
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8] &7----------------------------------------------"));
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8]   &cDisabled v" + getDescription().getVersion() + "! Out."));
-        Bukkit.getConsoleSender().sendMessage(ChatColor.translateAlternateColorCodes('&',
+        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
                 "&8[&bX-Clearlag&8] &7----------------------------------------------"));
     }
 
     private void setupMetrics() {
         if (configManager.get().general.metrics) {
             try {
-                new org.bstats.bukkit.Metrics(this, 31665);
+                this.bStatsMetrics = XAPI.createMetrics(this, BSTATS_SERVICE_ID);
             } catch (Exception e) {
                 logWarning("Could not start bStats Metrics: " + e.getMessage());
             }
@@ -229,10 +282,8 @@ public class XClearlag extends JavaPlugin {
     public void reload() {
         try {
             DebugLogger.debug("Reload", "Reloading X-Clearlag...");
-            reloadConfig();
             configManager.load();
             languageManager.load();
-            metricsTracker.reset();
             taskManager.loadTasks();
             if (tpsCleanupService != null) {
                 tpsCleanupService.stop();
@@ -246,50 +297,11 @@ public class XClearlag extends JavaPlugin {
     }
 
     private void initScheduler() {
-        DebugLogger.debug("Scheduler", "Detecting server type...");
-        boolean isFolia = false;
-        try {
-            // Method 1: Check for getGlobalRegionScheduler on server (standard Folia/Canvas)
-            try {
-                Bukkit.getServer().getClass().getMethod("getGlobalRegionScheduler");
-                isFolia = true;
-                DebugLogger.debug("Scheduler", "Folia detected via getGlobalRegionScheduler method.");
-            } catch (NoSuchMethodException ignored) {
-                // Method 2: Check for getGlobalRegionScheduler as static Bukkit method
-                try {
-                    Bukkit.class.getMethod("getGlobalRegionScheduler");
-                    isFolia = true;
-                    DebugLogger.debug("Scheduler", "Folia detected via static Bukkit.getGlobalRegionScheduler method.");
-                } catch (NoSuchMethodException ignored2) {
-                    // Method 3: Check for RegionizedServer class (legacy detection)
-                    try {
-                        Class.forName("io.papermc.paper.threadedregions.RegionizedServer");
-                        isFolia = true;
-                        DebugLogger.debug("Scheduler", "Folia detected via RegionizedServer class.");
-                    } catch (ClassNotFoundException ignored3) {
-                        // Method 4: Check for the Folia ScheduledTask class
-                        try {
-                            Class.forName("io.papermc.paper.threadedregions.scheduler.ScheduledTask");
-                            isFolia = true;
-                            DebugLogger.debug("Scheduler", "Folia detected via ScheduledTask class.");
-                        } catch (ClassNotFoundException ignored4) {}
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-
-        if (isFolia) {
-            schedulerAdapter = new FoliaSchedulerAdapter(this);
-            if (!((FoliaSchedulerAdapter) schedulerAdapter).isInitialized()) {
-                logWarning("Folia scheduler adapter failed to initialize! The plugin will not function correctly.");
-                logWarning("Your server fork (" + Bukkit.getServer().getName() + " " + Bukkit.getServer().getVersion() + ") may not be fully Folia-compatible.");
-            }
-            logInfo("&bFolia/Canvas &fdetected&a! Using &fregional scheduler adapter&a.");
-            DebugLogger.debug("Scheduler", "Using FoliaSchedulerAdapter.");
+        this.schedulerAdapter = new XAPISchedulerAdapter(this);
+        if (ServerSupport.isFolia()) {
+            logInfo("&bFolia/Canvas &fdetected&a! Using &fX-API SchedulerUtil&a.");
         } else {
-            schedulerAdapter = new BukkitSchedulerAdapter(this);
-            logInfo("&fStandard Bukkit/Paper &fdetected&7! Using &fstandard scheduler adapter&7.");
-            DebugLogger.debug("Scheduler", "Standard Bukkit/Paper detected, using BukkitSchedulerAdapter.");
+            logInfo("&f" + ServerSupport.getServerType() + " &fdetected&7! Using &fX-API SchedulerUtil&7.");
         }
     }
 

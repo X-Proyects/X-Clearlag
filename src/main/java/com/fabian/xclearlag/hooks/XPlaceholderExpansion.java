@@ -43,7 +43,7 @@ public class XPlaceholderExpansion extends PlaceholderExpansion {
     public String onRequest(OfflinePlayer player, @NotNull String params) {
         DebugLogger.debug("PAPI", "Placeholder request: xclearlag_" + params);
         if (params.equalsIgnoreCase("tps")) {
-            return String.format("%.2f", plugin.getTpsMonitor().getTPS());
+            return String.format(java.util.Locale.ROOT, "%.2f", plugin.getTpsMonitor().getTPS());
         }
 
         if (params.equalsIgnoreCase("last_removed")) {
@@ -57,8 +57,8 @@ public class XPlaceholderExpansion extends PlaceholderExpansion {
         }
 
         // %xclearlag_next_clear_<task>%
-        if (params.startsWith("next_clear_")) {
-            String taskName = params.substring(11).toLowerCase();
+        if (params.toLowerCase(java.util.Locale.ROOT).startsWith("next_clear_")) {
+            String taskName = params.substring(11).toLowerCase(java.util.Locale.ROOT);
             ClearTask task = plugin.getTaskManager().getTaskMap().get(taskName);
             if (task != null) {
                 int seconds = task.getCountdownManager().getCurrentSeconds();

@@ -24,6 +24,7 @@ help-header: "&b&lX-ClearLag Help"
 help-help: "&7/xcl help &8- &fShow this menu"
 help-reload: "&7/xcl reload &8- &fReload configuration"
 help-clear: "&7/xcl clear [task] &8- &fManually trigger cleanup"
+help-preview: "&7/xcl preview [task] &8- &fDry-run preview without removing entities"
 help-lag: "&7/xcl lag &8- &fShow server performance status"
 help-inspect: "&7/xcl inspect [x z] &8- &fInspect chunk entities"
 help-clearchunk: "&7/xcl clearchunk [x z] &8- &fClear specific chunk"
@@ -70,3 +71,10 @@ language-not-found: "&cLanguage not found. Available: &e%langs%"
 
 # Technical Logs
 tps-critical: "&cCRITICAL: TPS dropped to &f%tps% &cfor &f%checks% &cconsecutive checks. Triggering anti-lag cleanup..."
+
+# Dry-Run Preview
+preview-start: "%prefix% &eScanning entities for dry-run preview of '&f%task%&e'..."
+preview-header: "&b&lX-ClearLag Preview &8(&f%task%&8)"
+preview-summary: "&7Would remove &e%total% &7total (&f%items% &7items, &f%other% &7other entities)."
+preview-entry: " &8- &e%type%&7: &f%count%"
+preview-empty: " &7- No matching entities would be removed."

@@ -1,109 +1,79 @@
 package com.fabian.xclearlag.managers;
 
+import com.fabian.xapi.utils.BossBarUtil;
 import com.fabian.xclearlag.utils.DebugLogger;
-import org.bukkit.ChatColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import java.lang.reflect.Method;
-import java.lang.reflect.Array;
 
 /**
- * Manages the BossBar display using 100% reflection for 1.8-1.21 compatibility.
+ * Manages the countdown BossBar display via X-API's multi-version BossBarUtil
+ * (supporting 1.9+ BossBar and 1.8.8 ActionBar fallback) while preventing
+ * multiple concurrent tasks from overwriting each other's countdown bar.
  */
 public class BossBarManager {
 
     private final ConfigManager configManager;
-    private Object bossBar;
-    private boolean enabled = false;
-
-    private Class<?> bossBarClass;
-    private Class<?> barColorClass;
-    private Class<?> barStyleClass;
-    private Class<?> barFlagClass;
-    private Method createBossBarMethod;
-    private Method addPlayerMethod;
-    private Method setTitleMethod;
-    private Method setProgressMethod;
-    private Method setVisibleMethod;
-    private Method removeAllMethod;
+    private volatile String activeTaskName;
 
     public BossBarManager(ConfigManager configManager) {
         this.configManager = configManager;
-        initReflection();
     }
 
-    private void initReflection() {
-        try {
-            bossBarClass = Class.forName("org.bukkit.boss.BossBar");
-            barColorClass = Class.forName("org.bukkit.boss.BarColor");
-            barStyleClass = Class.forName("org.bukkit.boss.BarStyle");
-            barFlagClass = Class.forName("org.bukkit.boss.BarFlag");
-
-            Object emptyFlags = Array.newInstance(barFlagClass, 0);
-
-            createBossBarMethod = Bukkit.class.getMethod("createBossBar", String.class, barColorClass, barStyleClass, emptyFlags.getClass());
-            addPlayerMethod = bossBarClass.getMethod("addPlayer", Player.class);
-            setTitleMethod = bossBarClass.getMethod("setTitle", String.class);
-            setProgressMethod = bossBarClass.getMethod("setProgress", double.class);
-            setVisibleMethod = bossBarClass.getMethod("setVisible", boolean.class);
-            removeAllMethod = bossBarClass.getMethod("removeAll");
-
-            enabled = true;
-            DebugLogger.debug("BossBar", "BossBar reflection initialized successfully.");
-        } catch (Exception e) {
-            enabled = false;
-            DebugLogger.debug("BossBar", "BossBar reflection failed - feature disabled.", e);
-        }
-    }
-
-    public void update(int secondsLeft, int totalSeconds) {
-        if (!enabled) return;
-        
+    public void update(String taskName, int secondsLeft, int totalSeconds, int maxWarningSeconds) {
         XConfig config = configManager.get();
         if (!config.general.bossBarEnabled) {
             hide();
             return;
         }
 
-        try {
-            if (bossBar == null) {
-                String title = ChatColor.translateAlternateColorCodes('&', config.general.bossBarTitle)
-                        .replace("%time%", String.valueOf(secondsLeft));
-                
-                @SuppressWarnings("unchecked")
-                Object color = Enum.valueOf((Class<Enum>) barColorClass, config.general.bossBarColor.toUpperCase());
-                @SuppressWarnings("unchecked")
-                Object style = Enum.valueOf((Class<Enum>) barStyleClass, config.general.bossBarStyle.toUpperCase());
-                Object emptyFlags = Array.newInstance(barFlagClass, 0);
+        String effectiveTaskName = (taskName != null && !taskName.isEmpty()) ? taskName : "_default";
 
-                bossBar = createBossBarMethod.invoke(null, title, color, style, emptyFlags);
+        // Only display the BossBar during the configured warning window (or <= 60s)
+        int displayWindow = maxWarningSeconds > 0 ? maxWarningSeconds : Math.min(totalSeconds, 60);
+        if (secondsLeft <= 0 || secondsLeft > displayWindow) {
+            if (effectiveTaskName.equalsIgnoreCase(activeTaskName)) {
+                hide();
             }
+            return;
+        }
 
-            double progress = (double) secondsLeft / totalSeconds;
-            progress = Math.max(0.0, Math.min(1.0, progress));
+        // Prevent a second concurrent task from hijacking an already active countdown bar
+        if (activeTaskName != null && !activeTaskName.equalsIgnoreCase(effectiveTaskName)) {
+            return;
+        }
+        activeTaskName = effectiveTaskName;
 
-            setTitleMethod.invoke(bossBar, ChatColor.translateAlternateColorCodes('&', config.general.bossBarTitle)
-                    .replace("%time%", String.valueOf(secondsLeft)));
-            setProgressMethod.invoke(bossBar, progress);
+        double progress = (displayWindow > 0) ? (double) secondsLeft / displayWindow : 0.0;
+        progress = Math.max(0.0, Math.min(1.0, progress));
 
-            for (Player player : Bukkit.getOnlinePlayers()) {
-                addPlayerMethod.invoke(bossBar, player);
-            }
+        String title = config.general.bossBarTitle.replace("%time%", String.valueOf(secondsLeft));
+        String color = config.general.bossBarColor;
+        String style = config.general.bossBarStyle;
 
-            setVisibleMethod.invoke(bossBar, true);
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            BossBarUtil.show(player, title, progress, color, style);
+        }
+    }
 
-        } catch (Exception e) {
-            enabled = false;
+    public void update(int secondsLeft, int totalSeconds) {
+        update(null, secondsLeft, totalSeconds, totalSeconds);
+    }
+
+    public void hide(String taskName) {
+        if (activeTaskName == null) {
+            return;
+        }
+        if (taskName == null || taskName.equalsIgnoreCase(activeTaskName)) {
+            hide();
         }
     }
 
     public void hide() {
-        if (bossBar == null) return;
-        try {
-            setVisibleMethod.invoke(bossBar, false);
-            removeAllMethod.invoke(bossBar);
-            bossBar = null;
-            DebugLogger.debug("BossBar", "BossBar hidden and removed.");
-        } catch (Exception ignored) {}
+        if (activeTaskName == null) {
+            return;
+        }
+        activeTaskName = null;
+        BossBarUtil.hideAll();
+        DebugLogger.debug("BossBar", "BossBar hidden and removed.");
     }
 }

@@ -1,212 +1,194 @@
 #
-#  __   __     _____            _       _
-#  \ \ / /    / ____|          (_)     | |
-#   \ V /____| (___   ___   ___ _  __ _| |___
-#    > <______\___ \ / _ \ / __| |/ _` | / __|
-#   / . \     ____) | (_) | (__| | (_| | \__ \
-#  /_/ \_\   |_____/ \___/ \___|_|\__,_|_|___/
+#  __   __      _____ _                 _
+#  \ \ / /     / ____| |               | |
+#   \ V /_____| |    | | ___  __ _ _ __| | __ _  __ _
+#    > <______| |    | |/ _ \/ _` | '__| |/ _` |/ _` |
+#   / . \     | |____| |  __/ (_| | |  | | (_| | (_| |
+#  /_/ \_\     \_____|_|\___|\__,_|_|  |_|\__,_|\__, |
+#                                                __/ |
+#                                               |___/
 #
 # ======================================================== #
-#    X-ClearLag | Advanced Lag Management Plugin for Minecraft #
-#    Author: Fabian | Web: https://xproyects.qzz.io           #
-#    Discord: http://discord.xproyects.qzz.io/                #
+#    X-ClearLag | Advanced Lag Management Plugin           #
+#    Author: Fabian | Web: https://xproyects.qzz.io        #
+#    Discord: http://discord.xproyects.qzz.io/             #
 # ======================================================== #
 #
 # Features:
 #   - Automatic scheduled entity & item cleanup with countdown warnings
-#   - TPS monitoring with automatic emergency cleanups
-#   - Per-task configuration: entities, protected types, countdowns, commands
-#   - BossBar support (1.9+) for cleanup countdowns
-#   - Manual cleanup via /xcl clear command
-#   - World blacklist to protect specific worlds from cleanup
-#   - Folia and Paper compatible
+#   - Dry-run preview mode (/xcl preview [task]) before deleting anything
+#   - TPS monitoring with consecutive-check anti-lag cleanup
+#   - Optional per-chunk farm/mob spawn limiter
+#   - Per-task protections (named, enchanted, lore, leashed, near-player, smart-clear)
+#   - BossBar (1.9+) / ActionBar (1.8.8) countdown display
+#   - Folia, Paper, and Spigot 1.8.8-26.3+ compatible
 #
-# Supports color codes with & (e.g. &a = green, &c = red, &b = aqua).
-# Message files are stored in: plugins/X-Clearlag/messages/<language>.yml
+# Message files are stored in: plugins/X-Clearlag/messages/messages_<language>.yml
+# ============================================================
+
+# ============================================================
+# 1. GENERAL & LANGUAGE
+# ============================================================
 prefix: "&8[&bX-ClearLag&8] &7"
 
-# Main language for plugin messages.
-# Available options:
-#   "en"     -> English
-#   "es"     -> Spanish
-#   "pt"     -> Portuguese
-#   "ja"     -> Japanese
-#   "ru"     -> Russian
-#   "custom" -> Custom (edit plugins/X-Clearlag/messages/custom.yml)
-# Message files are stored in: plugins/X-Clearlag/messages/<language>.yml
+# Available options: "en", "es", "pt", "ja", "ru", "custom"
 language: "en"
 
-# ------------------------------------------------------------------------------
-# UPDATE CHECKER
-# Checks the SpigotMC API for new versions on startup.
-# ------------------------------------------------------------------------------
-updates:
-  # Check for updates when the server starts?
-  check: true
-  # Notify admins (players with xclearlag.admin) on join if an update exists?
-  notify-on-join: true
-
-# Enable detailed debug logging in the console?
+# Enable detailed debug logging in console / debug player?
 debug: false
 
 # Enable anonymous plugin statistics via bStats?
 metrics: true
 
+# Checks SpigotMC for plugin updates on startup.
+updates:
+  check: true
+  # Notify players with 'xclearlag.admin' on join if an update is available?
+  notify-on-join: true
+
 # ============================================================
-#   GLOBAL SETTINGS
+# 2. WORLDS
 # ============================================================
 worlds:
-  # List of worlds (exact names) where X-Clearlag will NEVER run.
-  # Entities and item drops in these worlds will be 100% protected.
+  # World names (case-insensitive) where X-Clearlag will NEVER clean or limit spawns.
   blacklist:
     - "spawn"
     - "lobby"
 
 # ============================================================
-#   TPS MONITORING & AUTO-CLEANUP
-#
-#   Monitors server performance and automatically triggers 
-#   emergency cleanups if severe lag is detected.
-# ============================================================
-tps-check:
-  # Enable automatic emergency cleanups when TPS drops?
-  enabled: true
-  
-  # Minimum TPS threshold. If the server's TPS falls below this,
-  # an emergency cleanup will be triggered.
-  # 20.0 = Perfect, 16.0 = Noticeable lag, <10.0 = Severe lag.
-  threshold: 16.0
-  
-  # How often (in seconds) the plugin checks the current TPS.
-  interval: 60
-  
-  # Which task(s) from the 'tasks' section (below) should be executed during lag?
-  # You can list multiple tasks separated by commas: ["clearlag", "save_world"]
-  task-to-run: ["clearlag"]
-
-  # Cooldown between automatic emergency cleanups (in seconds).
-  # Prevents the server from spamming cleanups if the lag takes time to recover.
-  cooldown-seconds: 60
-
-# ============================================================
-#   BOSSBAR SETTINGS (Requires Minecraft 1.9+)
-#
-#   Shows a progress bar at the top of the screen during 
-#   cleanup countdowns.
+# 3. BOSSBAR COUNTDOWN
 # ============================================================
 bossbar:
-  # Enable BossBar during the countdown?
+  # Shows a countdown bar during task warning windows (ActionBar fallback on 1.8.8).
   enabled: false
-  
-  # Bar color. 
   # Options: BLUE, GREEN, PINK, PURPLE, RED, WHITE, YELLOW
   color: "RED"
-  
-  # Visual style of the progress bar (solid or segmented).
   # Options: SOLID, SEGMENTED_6, SEGMENTED_10, SEGMENTED_12, SEGMENTED_20
   style: "SOLID"
-  
-  # Title displayed on the bar. 
-  # Use %time% to show the remaining seconds. Supports color codes.
+  # Supports %time% and color codes / MiniMessage.
   title: "&e&lCleaning in &c&l%time%s"
 
 # ============================================================
-#   AUTOMATIC SCHEDULED TASKS (tasks)
-#
-#   You can define as many tasks as you want.
-#   Each task runs independently on its own interval.
-#
-#   Available options per task (detailed explanation):
-#
-#   enabled          -> true/false. 
-#                       Determines if the task is active. If false, the task and its countdowns are ignored.
-#
-#   interval         -> Time in SECONDS between each task execution.
-#                       Example: 300 = every 5 minutes, 1800 = every 30 minutes.
-#                       This is the total lifecycle of the task.
-#
-#   min-players      -> Minimum number of online players required for the task to run.
-#                       If there are fewer players than the minimum, the timer is paused/reset.
-#                       Use 0 so it always runs regardless of who is online.
-#                       Default: 0 
-#
-#   countdown        -> List of specific seconds BEFORE the cleanup when players are warned.
-#                       Example: [60, 30, 10, 5, 3, 2, 1] 
-#                       If you want to completely disable warnings, use empty brackets: []
-#
-#   remove-drops     -> true/false. 
-#                       If true, the task will automatically remove all items dropped on the ground, 
-#                       even if 'DROPPED_ITEM' is not explicitly listed in 'entities'.
-#
-#   protect-named    -> true/false. 
-#                       If true, mobs with a custom name (e.g. via Name Tag) and items
-#                       renamed in an anvil will NOT be removed.
-#                       Highly recommended to set to true to prevent players from losing pets or valuable items!
-#
-#   protect-leashed  -> true/false. 
-#                       If true, animals and mobs that are currently attached to a lead/leash 
-#                       will NOT be removed, thus protecting player farms.
-#
-#   protect-near-player -> true/false.
-#                       If true, all entities and items within 'near-player-radius' blocks of 
-#                       ANY living player will be ignored and protected. Great for PvP and mining.
-#
-#   near-player-radius  -> Integer.
-#                       Defines the radius (in blocks) to protect entities if 'protect-near-player' is true.
-#                       Example: 16 (protects a 16-block radius around every online player).
-#
-#   entities         -> List of entity types that the task MUST REMOVE.
-#                       Use the EXACT Bukkit EntityType names.
-#                       Reference: https://hub.spigotmc.org/javadocs/bukkit/org/bukkit/entity/EntityType.html
-#                       If empty [], the task will not selectively remove any entities.
-#
-#   protected-entities -> List of entity types that will NEVER be removed by this task,
-#                         regardless of what the original 'entities' list says.
-#                         Acts as an absolute safety White-List.
-#                         Common examples: PLAYER, VILLAGER, ARMOR_STAND.
-#
-#   commands         -> List of console commands to execute IMMEDIATELY AFTER the cleanup occurs.
-#                       Do NOT put "/" at the start of the command (they are sent to the console).
-#                       Example: ["save-all", "broadcast The server has been cleaned and saved!"]
-#
-#   countdown-commands -> Map assigning specific countdown seconds to lists of special commands.
-#                         Useful for sending Titles, Actionbar messages, or sounds.
-#                         Supports special plugin tags to avoid console spam:
-#                         [TITLE], [SUBTITLE], [ACTIONBAR], [BROADCAST], [MESSAGE], [SOUND]
-#                         NOTE: If using pure Minecraft JSON format (json title), wrap the whole command in single quotes ' '.
+# 4. MANUAL CLEAR COMMAND (/xcl clear)
 # ============================================================
-tasks:
+manual-clear:
+  enabled: true
+  # Tasks executed when running '/xcl clear' without arguments.
+  tasks:
+    - "clearlag"
+  # Allow targeting a specific task (e.g. '/xcl clear save_world')?
+  allow-specific: true
+  # Broadcast cleanup messages to all players with 'xclearlag.notify'?
+  broadcast: true
+  # Run even if online players are below the task's 'min-players'?
+  ignore-min-players: true
+  # true = clean immediately; false = jump directly into task countdown warnings.
+  instant: true
+  # Cooldown between manual clears in seconds (bypass: xclearlag.admin.bypasscooldown).
+  cooldown: 30
 
-  # ----------------------------------------------------------
-  #   TASK 1: Main Entity and Item Drop Cleanup
-  #   Runs cyclically every 5 minutes (300 seconds).
-  # ----------------------------------------------------------
+# ============================================================
+# 5. TPS MONITORING & ANTI-LAG CLEANUP
+# ============================================================
+tps-check:
+  enabled: true
+  # Trigger emergency cleanup if TPS stays below this value.
+  threshold: 16.0
+  # How often (in seconds) current TPS is sampled.
+  interval: 10
+  # Consecutive low-TPS checks required before triggering (prevents false positives on momentary spikes).
+  consecutive-checks-before-trigger: 3
+  # Tasks executed when emergency lag threshold is triggered.
+  task-to-run:
+    - "clearlag"
+  # Cooldown (in seconds) between automatic emergency cleanups.
+  cooldown-seconds: 60
+
+# ============================================================
+# 6. PER-CHUNK SPAWN LIMITER (FARM LAG PREVENTION)
+# ============================================================
+spawn-limiter:
+  # Enable soft spawn cap per chunk? (Disabled by default so existing behavior stays unchanged)
+  enabled: false
+  # Max living non-player mobs allowed in a single chunk (0 = disabled).
+  max-mobs-per-chunk: 30
+  # Max living mobs of the exact same EntityType allowed in a single chunk (0 = disabled).
+  max-same-type-per-chunk: 12
+  # SpawnReasons never blocked by this limiter (safe for players, bosses, spawner eggs, plugins).
+  ignored-reasons:
+    - "CUSTOM"
+    - "SPAWNER_EGG"
+    - "COMMAND"
+    - "BUILD_IRONGOLEM"
+    - "BUILD_SNOWMAN"
+    - "BUILD_WITHER"
+    - "CURED"
+  # EntityTypes never blocked and not counted toward the generic living cap.
+  protected-entities:
+    - "PLAYER"
+    - "VILLAGER"
+    - "IRON_GOLEM"
+    - "SNOW_GOLEM"
+    - "ARMOR_STAND"
+    - "WITHER"
+    - "ENDER_DRAGON"
+    - "ELDER_GUARDIAN"
+    - "WARDEN"
+  # Optional whitelist: if non-empty, ONLY these EntityTypes are checked by the spawn limiter.
+  limited-entities: []
+
+# ============================================================
+# 7. PERFORMANCE OPTIMIZATIONS
+# ============================================================
+optimizations:
+  # Chunks-budget per tick while scanning worlds (higher = faster scan, lower = smoother MSPT).
+  chunks-per-tick: 40
+  # Max entities removed per tick (0 = remove all found entities at once).
+  batch-size: 100
+
+# ============================================================
+# 8. SCHEDULED CLEANUP TASKS
+# ============================================================
+# Task options reference:
+#   enabled                 -> true/false
+#   interval                -> Seconds between task executions
+#   min-players             -> Minimum online players required (0 = always run)
+#   remove-drops            -> Remove dropped items on the ground
+#   protect-named           -> Protect named mobs and renamed items
+#   protect-enchanted-items -> Protect enchanted items / enchanted books on the ground
+#   protect-lore-items      -> Protect items with custom lore on the ground
+#   protect-leashed         -> Protect leashed living entities
+#   protect-near-player     -> Protect entities/drops within 'near-player-radius' blocks of players
+#   near-player-radius      -> Protection radius in blocks
+#   smart-clear             -> Only clean chunks exceeding min-entities-per-chunk or min-items-per-chunk
+#   countdown               -> Seconds before execution to run countdown-commands
+#   countdown-commands      -> Special tags: [TITLE], [SUBTITLE], [ACTIONBAR], [BROADCAST], [MESSAGE], [SOUND]
+#   entities                -> Bukkit EntityTypes to remove (or ["ALL"])
+#   protected-entities      -> Absolute whitelist (Bukkit EntityTypes or Material names for drops)
+#   commands                -> Console commands (without "/") executed right after cleanup
+tasks:
   clearlag:
     enabled: true
-
-    # Task interval in seconds (300 = 5 minutes)
     interval: 300
-
-    # Trigger cleanup only if there are at least 3 players online
     min-players: 3
-
-    # Remove all dropped items on the ground indiscriminately?
     remove-drops: true
 
-    # Protect mobs and items with custom names? (Prevents crying)
+    # Protections
     protect-named: true
-
-    # Protect entities held by a leash in farms?
+    protect-enchanted-items: true
+    protect-lore-items: true
     protect-leashed: true
-
-    # Protect recent drops or standing entities close to players?
     protect-near-player: false
     near-player-radius: 16
 
-    # Exact seconds that will trigger the warning commands prior to cleanup
-    countdown: [60, 30, 10, 5, 3, 2, 1]
+    # Smart-Clear per chunk
+    smart-clear:
+      enabled: false
+      min-entities-per-chunk: 15
+      min-items-per-chunk: 10
 
-    # Clean system without annoying console logs, uses native tags
+    # Countdown & Warnings
+    countdown: [60, 30, 10, 5, 3, 2, 1]
     countdown-commands:
       60:
         - '[TITLE] &b&lX-ClearLag'
@@ -218,114 +200,58 @@ tasks:
       10:
         - '[ACTIONBAR] &eEntities removed in &c10s&e!'
 
-    # List of heavy or chaotic entities we want to clean globally.
+    # Target & Protected EntityTypes
     entities:
-      - ARROW               # Stuck arrows
-      - SNOWBALL            # Snowballs
-      - EGG                 # Thrown farm eggs
-      - FIREBALL            # Loose fireballs
-      - SMALL_FIREBALL      # Blazer fireballs
-      - THROWN_EXP_BOTTLE   # Thrown EXP bottles
-      - SPLASH_POTION       # Lingering splash potions
-      - LINGERING_POTION    # Lingering smoke potions (1.9+)
-      - EXPERIENCE_ORB      # Lag-causing green exp orbs
-
-    # Absolute "Whitelist". Never remove these:
+      - ARROW
+      - SNOWBALL
+      - EGG
+      - FIREBALL
+      - SMALL_FIREBALL
+      - THROWN_EXP_BOTTLE
+      - SPLASH_POTION
+      - LINGERING_POTION
+      - EXPERIENCE_ORB
     protected-entities:
-      - PLAYER              # Players (always protected as a precaution)
-      - VILLAGER            # Valuable trading villagers
-      - IRON_GOLEM          # Iron golems
-      - SNOW_GOLEM          # Snow golems
-      - ARMOR_STAND         # Armor stands (they are entities)
-      - ITEM_FRAME          # Glowing item frames
-      - PAINTING            # Paintings
+      - PLAYER
+      - VILLAGER
+      - IRON_GOLEM
+      - SNOW_GOLEM
+      - ARMOR_STAND
+      - ITEM_FRAME
+      - PAINTING
 
-    # Empty post-execution options
     commands: []
 
-  # ----------------------------------------------------------
-  #   TASK 2: Silent Auto-Save
-  #   Runs every half hour (1800 seconds).
-  #   Use this only to trigger a server save command.
-  # ----------------------------------------------------------
   save_world:
     enabled: true
-
-    # Every 1800 seconds (30 mins)
     interval: 1800
-    
-    # Minimum 5 Players
     min-players: 5
-
-    # Alerts 30 and 10 seconds before the save
-    countdown: [30, 10]
-
-    # No active cleanup is needed for this task
     remove-drops: false
+
+    # Protections
     protect-named: true
+    protect-enchanted-items: true
+    protect-lore-items: true
     protect-leashed: true
+    protect-near-player: false
+    near-player-radius: 16
 
-    # Empty victim list
+    smart-clear:
+      enabled: false
+      min-entities-per-chunk: 0
+      min-items-per-chunk: 0
+
+    countdown: [30, 10]
+    countdown-commands: {}
+
     entities: []
-
     protected-entities:
       - PLAYER
 
-    # Triggers the "save-all" command directly on the Bukkit server console
     commands:
       - "save-all"
 
-# ============================================================
-#   MANUAL CLEAR COMMAND (/xcl clear)
-# ============================================================
-manual-clear:
-  # Enable Admins to force-execute a cleanup?
-  enabled: true
-
-  # Which automated tasks from above will be triggered when an Admin uses the command?
-  tasks:
-    - clearlag
-
-  # Allow the admin to target specific tasks? (e.g. '/xcl clear save_world')
-  allow-specific: true
-
-  # Broadcast and send messages to all players when an admin runs it globally?
-  broadcast: true
-
-  # Ignore the 'min-players' requirement from the task config
-  # and simply force the execution regardless?
-  ignore-min-players: true
-
-  # If we run the command... force the instant cleanup of entities,
-  # or trigger the countdown stage specified in the configuration?
-  # 'true' cleans instantly, 'false' starts sending 60,30,10 alerts and then cleans.
-  instant: true
-
-  # Anti-spam cooldown (in seconds) to limit command usage by abusive admins
-  cooldown: 30
-
-# ============================================================
-#   PRO PERFORMANCE OPTIMIZATIONS (Advanced)
-#
-#   Ultra-low level settings for the plugin's core.
-# ============================================================
-optimizations:
-  # 'Batch removal'. Amount of entities the plugin can delete in 1 single processing "tick" (1/20 sec).
-  # If there are 2,000 spare entities on the server, instead of deleting all 2,000 at the exact same moment
-  # and freezing the main thread (sending mspt to the sky), it will gently delete them batch by batch
-  # every time the clock ticks.
-  # Set it to '0' to disable it if you prefer the "instant" micro-lags (Classic clearlag style).
-  # Recommendation: Between 100 and 200 entities per tick for massive servers running Folia/Paper.
-  batch-size: 100
-
-  # (Scanning Performance)
-  # How many "Chunks" the entity-finder scans per "tick".
-  # Prevents freezing the main thread by mapping an infinite 1000-player world all at once.
-  # Increasing it (e.g. 100) makes X-ClearLag faster at finding beasts or drops, but will require extra CPU spikes.
-  chunks-per-tick: 40
-
 # ------------------------------------------------------------------------------
-# INTERNAL SYSTEM SETTINGS (NEVER ALTER THIS!)
+# INTERNAL SYSTEM SETTINGS (DO NOT EDIT)
 # ------------------------------------------------------------------------------
-# Native tracker that allows us to update the config via automatic database versioning.
-code: 2
+code: 4

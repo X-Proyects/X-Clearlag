@@ -2,22 +2,21 @@ package com.fabian.xclearlag.managers;
 
 import com.fabian.xclearlag.api.CleanupReason;
 import com.fabian.xclearlag.api.CleanupService;
-import com.fabian.xclearlag.commands.*;
-import com.fabian.xclearlag.managers.*;
-import com.fabian.xclearlag.utils.*;
+import com.fabian.xclearlag.commands.CommandDispatcher;
+import com.fabian.xclearlag.commands.SilentCommandSender;
 import com.fabian.xclearlag.metrics.Metrics;
-
-import com.fabian.xclearlag.utils.scheduler.SchedulerAdapter;
 import com.fabian.xclearlag.utils.DebugLogger;
+import com.fabian.xclearlag.utils.scheduler.SchedulerAdapter;
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.plugin.java.JavaPlugin;
+
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Orchestrates a specific cleanup task.
  * Responsibility: Countdown management and triggering services.
- * Decoupled from direct UI/Notification logic.
  */
 public class ClearTask {
 
@@ -33,6 +32,9 @@ public class ClearTask {
     private final SchedulerAdapter schedulerAdapter;
 
     private Object task;
+    private volatile boolean manualCountdownActive = false;
+    private volatile boolean manualCountdownBroadcast = true;
+    private volatile CommandSender manualCountdownSender = null;
 
     public ClearTask(JavaPlugin plugin, String name, XConfig.TaskConfig config,
                      CommandDispatcher commandDispatcher, CleanupNotifier notifier,
@@ -56,39 +58,66 @@ public class ClearTask {
 
         task = schedulerAdapter.runTaskTimer(() -> {
             int online = Bukkit.getOnlinePlayers().size();
-            if (online < config.minPlayers) {
+            if (!manualCountdownActive && online < config.minPlayers) {
                 DebugLogger.debug("ClearTask", "Task '" + name + "' skipped: not enough players (" + online + " < " + config.minPlayers + ")");
                 countdownManager.reset();
-                notifier.hideUI();
+                notifier.hideUI(name);
                 return;
             }
 
             int secondsLeft = countdownManager.decrement();
-            
-            // Countdown Commands
+
             List<String> specialCmds = config.countdownCommands.get(secondsLeft);
             if (specialCmds != null) {
                 commandDispatcher.dispatch(specialCmds, Bukkit.getOnlinePlayers(), secondsLeft);
             }
 
-            // UI Update delegated to Notifier
-            notifier.updateCountdown(secondsLeft, config.interval);
+            notifier.updateCountdown(name, secondsLeft, config.interval, countdownManager.getMaxWarningSeconds());
 
             if (secondsLeft <= 0) {
                 DebugLogger.debug("ClearTask", "Countdown reached 0 for task '" + name + "', executing cleanup.");
-                executeCleanup(new SilentCommandSender(), false, CleanupReason.SCHEDULE_TRIGGERED);
+                boolean wasManual = manualCountdownActive;
+                CommandSender sender = wasManual && manualCountdownSender != null ? manualCountdownSender : new SilentCommandSender();
+                boolean broadcast = !wasManual || manualCountdownBroadcast;
+                CleanupReason reason = wasManual ? CleanupReason.MANUAL_TRIGGERED : CleanupReason.SCHEDULE_TRIGGERED;
+
+                manualCountdownActive = false;
+                manualCountdownSender = null;
+
+                executeCleanup(sender, false, broadcast, reason);
                 countdownManager.reset();
             }
         }, 20L, 20L);
     }
 
+    /**
+     * Triggers a countdown sequence (used when manual-clear.instant is false).
+     */
+    public boolean startManualCountdown(CommandSender sender, boolean broadcast) {
+        if (!countdownManager.jumpToWarningWindow()) {
+            return false;
+        }
+        this.manualCountdownSender = sender;
+        this.manualCountdownBroadcast = broadcast;
+        this.manualCountdownActive = true;
+        return true;
+    }
+
     public void executeCleanup(CommandSender sender, boolean silent, CleanupReason reason) {
-        DebugLogger.debug("ClearTask", "Executing cleanup: task=" + name + ", reason=" + reason + ", silent=" + silent);
+        executeCleanup(sender, silent, true, reason, null);
+    }
+
+    public void executeCleanup(CommandSender sender, boolean silent, boolean broadcastToPlayers, CleanupReason reason) {
+        executeCleanup(sender, silent, broadcastToPlayers, reason, null);
+    }
+
+    public void executeCleanup(CommandSender sender, boolean silent, boolean broadcastToPlayers,
+                               CleanupReason reason, Consumer<Integer> callback) {
+        DebugLogger.debug("ClearTask", "Executing cleanup: task=" + name + ", reason=" + reason + ", silent=" + silent + ", broadcast=" + broadcastToPlayers);
         if (!silent) {
-            notifier.broadcast("clear-start", false, sender);
+            notifier.broadcast("clear-start", false, sender, broadcastToPlayers);
         } else {
-            // Even if silent for players, log to console
-            Bukkit.getConsoleSender().sendMessage(languageManager.getWithContext(null, "clear-start"));
+            com.fabian.xapi.colors.TextUtil.sendMessage(Bukkit.getConsoleSender(), languageManager.getWithContext(null, "clear-start"));
         }
 
         cleanupService.execute(name, config, reason, sender, (removed) -> {
@@ -100,17 +129,19 @@ public class ClearTask {
                         removed > 0 ? "cleared" : "cleared-none",
                         "%count%", String.valueOf(removed)
                 );
-                notifier.broadcast(clearedMsg, true, sender);
+                notifier.broadcast(clearedMsg, true, sender, broadcastToPlayers);
             } else {
-                // Console feedback for silent tasks
                 String clearedMsg = languageManager.getWithContext(null,
                         removed > 0 ? "cleared" : "cleared-none",
                         "%count%", String.valueOf(removed)
                 );
-                Bukkit.getConsoleSender().sendMessage(clearedMsg);
+                com.fabian.xapi.colors.TextUtil.sendMessage(Bukkit.getConsoleSender(), clearedMsg);
             }
 
             commandDispatcher.dispatch(config.commands, Bukkit.getOnlinePlayers(), 0);
+            if (callback != null) {
+                callback.accept(removed);
+            }
         });
     }
 
@@ -120,7 +151,9 @@ public class ClearTask {
             task = null;
             DebugLogger.debug("ClearTask", "Stopped task: " + name);
         }
-        notifier.hideUI();
+        manualCountdownActive = false;
+        manualCountdownSender = null;
+        notifier.hideUI(name);
     }
 
     public String getName() { return name; }

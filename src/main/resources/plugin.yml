@@ -13,11 +13,42 @@ commands:
     aliases: [xclearlag, cl, clear]
     permission: xclearlag.admin
 
-softdepend: [PlaceholderAPI]
+softdepend: [PlaceholderAPI, X-API]
 
 permissions:
   xclearlag.admin:
     description: Full access to X-Clearlag commands.
+    default: op
+    children:
+      xclearlag.admin.clear: true
+      xclearlag.admin.preview: true
+      xclearlag.admin.lag: true
+      xclearlag.admin.inspect: true
+      xclearlag.admin.clearchunk: true
+      xclearlag.admin.tpchunk: true
+      xclearlag.admin.stats: true
+      xclearlag.admin.reload: true
+      xclearlag.admin.update: true
+      xclearlag.admin.debug: true
+      xclearlag.admin.forcemessages: true
+      xclearlag.notify: true
+  xclearlag.admin.clear:
+    description: Allows triggering manual cleanups.
+    default: op
+  xclearlag.admin.preview:
+    description: Allows previewing (dry-run) what a cleanup task would remove.
+    default: op
+  xclearlag.admin.lag:
+    description: Allows checking TPS and memory usage.
+    default: op
+  xclearlag.admin.inspect:
+    description: Allows inspecting chunk entity counts.
+    default: op
+  xclearlag.admin.clearchunk:
+    description: Allows clearing entities inside a specific chunk.
+    default: op
+  xclearlag.admin.tpchunk:
+    description: Allows teleporting to chunk coordinates.
     default: op
   xclearlag.admin.stats:
     description: Access to cleanup history and statistics.
@@ -25,9 +56,18 @@ permissions:
   xclearlag.admin.reload:
     description: Allows reloading the plugin configuration.
     default: op
+  xclearlag.admin.update:
+    description: Allows checking for plugin updates.
+    default: op
+  xclearlag.admin.debug:
+    description: Allows toggling debug mode.
+    default: op
   xclearlag.admin.forcemessages:
     description: Allows force-updating or resetting message files.
     default: op
+  xclearlag.admin.bypasscooldown:
+    description: Bypasses the /xcl clear cooldown.
+    default: false
   xclearlag.notify:
     description: Receive notifications when a cleanup is triggered.
     default: op

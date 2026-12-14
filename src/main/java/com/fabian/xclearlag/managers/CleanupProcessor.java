@@ -2,12 +2,14 @@ package com.fabian.xclearlag.managers;
 
 import com.fabian.xclearlag.utils.scheduler.SchedulerAdapter;
 import com.fabian.xclearlag.utils.DebugLogger;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Entity;
+
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Queue;
 import java.util.function.Consumer;
-import org.bukkit.Bukkit;
+
 /**
  * Handles batch removal of entities with tick-rate limiting.
  */
@@ -21,7 +23,7 @@ public class CleanupProcessor {
 
     /**
      * Removes a list of entities in batches.
-     * 
+     *
      * @param entities   The list of entities to remove.
      * @param batchSize  How many entities to remove each tick (0 for instant).
      * @param onComplete Callback with total entities removed.
@@ -37,7 +39,11 @@ public class CleanupProcessor {
             int count = 0;
             for (Entity e : entities) {
                 if (e != null && e.isValid()) {
-                    schedulerAdapter.runTaskOnEntity(e, e::remove);
+                    schedulerAdapter.runTaskOnEntity(e, () -> {
+                        if (e.isValid()) {
+                            e.remove();
+                        }
+                    });
                     count++;
                 }
             }
@@ -57,7 +63,7 @@ public class CleanupProcessor {
         private final int batchSize;
         private final Consumer<Integer> onComplete;
         private final SchedulerAdapter schedulerAdapter;
-        
+
         private Object taskHandle;
         private int totalRemoved = 0;
         private boolean finished = false;
@@ -73,10 +79,10 @@ public class CleanupProcessor {
             if (finished) return;
             finished = true;
             DebugLogger.debug("CleanupProcessor", "Batched removal complete: " + totalRemoved + " entities removed.");
-            onComplete.accept(totalRemoved);
             if (taskHandle != null) {
                 schedulerAdapter.cancelTask(taskHandle);
             }
+            onComplete.accept(totalRemoved);
         }
 
         public void setTaskHandle(Object handle) {
@@ -95,10 +101,14 @@ public class CleanupProcessor {
                 while (!queue.isEmpty() && count < batchSize) {
                     Entity e = queue.poll();
                     if (e != null && e.isValid()) {
-                        schedulerAdapter.runTaskOnEntity(e, e::remove);
+                        schedulerAdapter.runTaskOnEntity(e, () -> {
+                            if (e.isValid()) {
+                                e.remove();
+                            }
+                        });
                         totalRemoved++;
+                        count++;
                     }
-                    count++;
                 }
 
                 if (queue.isEmpty()) {

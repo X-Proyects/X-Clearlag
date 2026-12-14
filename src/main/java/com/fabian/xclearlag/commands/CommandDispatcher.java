@@ -1,33 +1,28 @@
 package com.fabian.xclearlag.commands;
 
+import com.fabian.xapi.colors.TextUtil;
+import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.utils.PlayerUtil;
+import com.fabian.xapi.utils.SoundUtil;
 import com.fabian.xclearlag.XClearlag;
 import com.fabian.xclearlag.utils.DebugLogger;
-
-
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.entity.Player;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Method;
+
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Dispatches commands with special handling for X-Clearlag bracket tags.
- * Supports 1.8-1.21 using reflection for titles and action bars.
+ * Uses X-API's PlayerUtil, TextUtil, SoundUtil, and SchedulerUtil for full 1.8.8-26.3+ and Folia compatibility.
  */
 public class CommandDispatcher {
 
     private final XClearlag plugin;
-    private String nmsVersion;
 
     public CommandDispatcher(XClearlag plugin) {
         this.plugin = plugin;
-        try {
-            this.nmsVersion = Bukkit.getServer().getClass().getPackage().getName().split("\\.")[3];
-        } catch (Exception e) {
-            this.nmsVersion = "v1_21_R1"; // Fallback to modern
-        }
     }
 
     public void dispatch(String cmd, Collection<? extends Player> players, int secondsLeft) {
@@ -37,70 +32,139 @@ public class CommandDispatcher {
 
         if (handleSpecialCommand(cmd, players, secondsLeft)) return;
 
-        try {
-            Bukkit.dispatchCommand(new SilentCommandSender(), processPlaceholders(null, cmd, secondsLeft));
-        } catch (Exception e) {
-            plugin.logWarning("Error executing command: " + cmd);
-        }
+        final String processedCmd = processPlaceholders(null, cmd, secondsLeft);
+        SchedulerUtil.runTask(plugin, () -> {
+            try {
+                Bukkit.dispatchCommand(new SilentCommandSender(), processedCmd);
+            } catch (Exception e) {
+                plugin.logWarning("Error executing command: " + processedCmd);
+            }
+        });
     }
 
     public void dispatch(List<String> cmds, Collection<? extends Player> players, int secondsLeft) {
         if (cmds == null || cmds.isEmpty()) return;
         DebugLogger.debug("CommandDispatch", "Dispatching " + cmds.size() + " commands.");
-        for (String cmd : cmds) {
+
+        String pendingTitle = null;
+        String pendingSubtitle = null;
+
+        for (String raw : cmds) {
+            if (raw == null || raw.trim().isEmpty()) continue;
+            String cmd = raw.trim();
+            String upper = cmd.toUpperCase(Locale.ROOT);
+
+            if (upper.startsWith("[TITLE]")) {
+                if (pendingTitle != null || pendingSubtitle != null) {
+                    sendPairedTitle(players, pendingTitle, pendingSubtitle, secondsLeft);
+                    pendingSubtitle = null;
+                }
+                pendingTitle = cmd.substring(7).trim();
+                continue;
+            }
+            if (upper.startsWith("[SUBTITLE]")) {
+                pendingSubtitle = cmd.substring(10).trim();
+                continue;
+            }
+
+            if (pendingTitle != null || pendingSubtitle != null) {
+                sendPairedTitle(players, pendingTitle, pendingSubtitle, secondsLeft);
+                pendingTitle = null;
+                pendingSubtitle = null;
+            }
             dispatch(cmd, players, secondsLeft);
+        }
+
+        if (pendingTitle != null || pendingSubtitle != null) {
+            sendPairedTitle(players, pendingTitle, pendingSubtitle, secondsLeft);
+        }
+    }
+
+    private void sendPairedTitle(Collection<? extends Player> players, String titleTemplate, String subtitleTemplate, int secondsLeft) {
+        String title = titleTemplate != null ? titleTemplate.replace("%time%", String.valueOf(secondsLeft)) : "";
+        String subtitle = subtitleTemplate != null ? subtitleTemplate.replace("%time%", String.valueOf(secondsLeft)) : "";
+        for (Player p : players) {
+            if (p == null || !p.isOnline()) continue;
+            SchedulerUtil.runForPlayer(plugin, p, () -> {
+                if (p.isOnline()) {
+                    PlayerUtil.sendTitle(p, title, subtitle, 10, 40, 10);
+                }
+            });
         }
     }
 
     private boolean handleSpecialCommand(String cmd, Collection<? extends Player> players, int secondsLeft) {
-        String upper = cmd.toUpperCase();
-        
+        String upper = cmd.toUpperCase(Locale.ROOT);
+
         if (upper.startsWith("[TITLE]")) {
             DebugLogger.debug("CommandDispatch", "Special command: [TITLE] for " + players.size() + " players");
-            String title = cmd.substring(7).trim();
+            String title = cmd.substring(7).trim().replace("%time%", String.valueOf(secondsLeft));
             for (Player p : players) {
-                sendTitle(p, processPlaceholders(p, title, secondsLeft), "", 10, 40, 10);
+                if (p == null || !p.isOnline()) continue;
+                SchedulerUtil.runForPlayer(plugin, p, () -> {
+                    if (p.isOnline()) {
+                        PlayerUtil.sendTitle(p, title, "", 10, 40, 10);
+                    }
+                });
             }
             return true;
         }
-        
+
         if (upper.startsWith("[SUBTITLE]")) {
-            String subtitle = cmd.substring(10).trim();
+            String subtitle = cmd.substring(10).trim().replace("%time%", String.valueOf(secondsLeft));
             for (Player p : players) {
-                sendTitle(p, "", processPlaceholders(p, subtitle, secondsLeft), 10, 40, 10);
+                if (p == null || !p.isOnline()) continue;
+                SchedulerUtil.runForPlayer(plugin, p, () -> {
+                    if (p.isOnline()) {
+                        PlayerUtil.sendTitle(p, "", subtitle, 10, 40, 10);
+                    }
+                });
             }
             return true;
         }
 
         if (upper.startsWith("[ACTIONBAR]")) {
-            String actionBar = cmd.substring(11).trim();
+            String actionBar = cmd.substring(11).trim().replace("%time%", String.valueOf(secondsLeft));
             for (Player p : players) {
-                sendActionBar(p, processPlaceholders(p, actionBar, secondsLeft));
+                if (p == null || !p.isOnline()) continue;
+                SchedulerUtil.runForPlayer(plugin, p, () -> {
+                    if (p.isOnline()) {
+                        TextUtil.sendActionBar(p, actionBar);
+                    }
+                });
             }
             return true;
         }
 
         if (upper.startsWith("[BROADCAST]")) {
-            Bukkit.broadcastMessage(processPlaceholders(null, cmd.substring(11).trim(), secondsLeft));
+            String msg = cmd.substring(11).trim().replace("%time%", String.valueOf(secondsLeft));
+            TextUtil.broadcast(msg);
             return true;
         }
 
         if (upper.startsWith("[MESSAGE]")) {
-            String msg = cmd.substring(9).trim();
+            String msg = cmd.substring(9).trim().replace("%time%", String.valueOf(secondsLeft));
             for (Player p : players) {
-                p.sendMessage(processPlaceholders(p, msg, secondsLeft));
+                if (p == null || !p.isOnline()) continue;
+                SchedulerUtil.runForPlayer(plugin, p, () -> {
+                    if (p.isOnline()) {
+                        TextUtil.sendMessage(p, msg);
+                    }
+                });
             }
             return true;
         }
 
         if (upper.startsWith("[SOUND]")) {
             String soundName = cmd.substring(7).trim();
-            try {
-                org.bukkit.Sound sound = org.bukkit.Sound.valueOf(soundName.toUpperCase());
-                for (Player p : players) {
-                    p.playSound(p.getLocation(), sound, 1.0f, 1.0f);
-                }
-            } catch (Exception ignored) {}
+            for (Player p : players) {
+                if (p == null || !p.isOnline()) continue;
+                SchedulerUtil.runForPlayer(plugin, p, () -> {
+                    if (p.isOnline()) {
+                        SoundUtil.play(p, soundName, 1.0f, 1.0f);
+                    }
+                });
+            }
             return true;
         }
 
@@ -108,69 +172,10 @@ public class CommandDispatcher {
     }
 
     private String processPlaceholders(Player player, String text, int secondsLeft) {
-        String processed = ChatColor.translateAlternateColorCodes('&', text);
-        processed = processed.replace("%time%", String.valueOf(secondsLeft));
-        
-        if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            try {
-                processed = me.clip.placeholderapi.PlaceholderAPI.setPlaceholders(player, processed);
-            } catch (Exception ignored) {}
+        String processed = text.replace("%time%", String.valueOf(secondsLeft));
+        if (player != null) {
+            processed = TextUtil.applyPapi(player, processed);
         }
-        
-        return processed;
-    }
-
-    private void sendTitle(Player player, String title, String subtitle, int fadeIn, int stay, int fadeOut) {
-        try {
-            // Use reflection for sendTitle to handle different signatures
-            Method sendTitle = player.getClass().getMethod("sendTitle", String.class, String.class, int.class, int.class, int.class);
-            sendTitle.invoke(player, title, subtitle, fadeIn, stay, fadeOut);
-        } catch (Exception e) {
-            try {
-                // Secondary check for older Spigot versions (2-parameter version)
-                Method sendTitle = player.getClass().getMethod("sendTitle", String.class, String.class);
-                sendTitle.invoke(player, title, subtitle);
-            } catch (Exception ignored) {}
-        }
-    }
-
-    private void sendActionBar(Player player, String message) {
-        try {
-            // Try modern Spigot API (1.11+)
-            Method sendMessage = player.getClass().getMethod("spigot");
-            Object spigot = sendMessage.invoke(player);
-            
-            Class<?> chatMessageTypeClass = Class.forName("net.md_5.bungee.api.ChatMessageType");
-            @SuppressWarnings("unchecked")
-            Object enumType = Enum.valueOf((Class<Enum>) chatMessageTypeClass, "ACTION_BAR");
-            
-            Class<?> baseComponentClass = Class.forName("net.md_5.bungee.api.chat.BaseComponent");
-            Class<?> textComponentClass = Class.forName("net.md_5.bungee.api.chat.TextComponent");
-            Object component = textComponentClass.getConstructor(String.class).newInstance(message);
-            
-            Method spigotSendMessage = spigot.getClass().getMethod("sendMessage", chatMessageTypeClass, baseComponentClass);
-            spigotSendMessage.invoke(spigot, enumType, component);
-            
-        } catch (Exception e) {
-            // NMS Fallback for 1.8
-            try {
-                Object handle = player.getClass().getMethod("getHandle").invoke(player);
-                Object playerConnection = handle.getClass().getField("playerConnection").get(handle);
-                
-                Class<?> chatComponentClass = getNMSClass("IChatBaseComponent");
-                Method a = getNMSClass("IChatBaseComponent$ChatSerializer").getMethod("a", String.class);
-                Object component = a.invoke(null, "{\"text\":\"" + message + "\"}");
-                
-                Class<?> packetClass = getNMSClass("PacketPlayOutChat");
-                Constructor<?> packetConstructor = packetClass.getConstructor(chatComponentClass, byte.class);
-                Object packet = packetConstructor.newInstance(component, (byte) 2);
-                
-                playerConnection.getClass().getMethod("sendPacket", getNMSClass("Packet")).invoke(playerConnection, packet);
-            } catch (Exception ignored) {}
-        }
-    }
-
-    private Class<?> getNMSClass(String name) throws Exception {
-        return Class.forName("net.minecraft.server." + nmsVersion + "." + name);
+        return TextUtil.translateColors(processed);
     }
 }

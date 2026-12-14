@@ -24,6 +24,7 @@ help-header: "&b&lAyuda de X-ClearLag"
 help-help: "&7/xcl help &8- &fMostrar este menú"
 help-reload: "&7/xcl reload &8- &fRecargar configuración"
 help-clear: "&7/xcl clear [task] &8- &fLimpieza manual"
+help-preview: "&7/xcl preview [task] &8- &fVista previa sin eliminar entidades"
 help-lag: "&7/xcl lag &8- &fEstado del rendimiento"
 help-inspect: "&7/xcl inspect [x z] &8- &fInspeccionar entidades del chunk"
 help-clearchunk: "&7/xcl clearchunk [x z] &8- &fLimpiar un chunk específico"
@@ -70,3 +71,10 @@ language-not-found: "&cIdioma no encontrado. Disponibles: &e%langs%"
 
 # Logs Técnicos
 tps-critical: "&cCRÍTICO: El TPS bajó a &f%tps% &cdurante &f%checks% &cchequeos. Iniciando limpieza anti-lag..."
+
+# Vista Previa (Dry-Run)
+preview-start: "%prefix% &eEscaneando entidades para vista previa de '&f%task%&e'..."
+preview-header: "&b&lVista Previa X-ClearLag &8(&f%task%&8)"
+preview-summary: "&7Se eliminarían &e%total% &7en total (&f%items% &7objetos, &f%other% &7otras entidades)."
+preview-entry: " &8- &e%type%&7: &f%count%"
+preview-empty: " &7- No se eliminaría ninguna entidad."
