@@ -447,23 +447,29 @@ public class XClearlagCommand implements CommandExecutor, TabCompleter {
         Chunk chunk = getTargetChunk(sender, args, 1);
         if (chunk == null) return;
 
-        int items = 0;
-        int mobs = 0;
-        int total = 0;
+        Location regionLoc = new Location(chunk.getWorld(), (chunk.getX() << 4) + 8.0, 64.0, (chunk.getZ() << 4) + 8.0);
+        SchedulerUtil.runRegion(plugin, regionLoc, () -> {
+            int items = 0;
+            int mobs = 0;
+            int total = 0;
 
-        for (Entity entity : chunk.getEntities()) {
-            total++;
-            if (entity instanceof Item) items++;
-            else if (entity instanceof LivingEntity && !(entity instanceof Player)) mobs++;
-        }
+            for (Entity entity : chunk.getEntities()) {
+                total++;
+                if (entity instanceof Item) items++;
+                else if (entity instanceof LivingEntity && !(entity instanceof Player)) mobs++;
+            }
 
-        TextUtil.sendMessage(sender, plugin.getLanguageManager().getWithContext(sender, "inspect-format",
-                "%world%", chunk.getWorld().getName(),
-                "%x%", String.valueOf(chunk.getX()),
-                "%z%", String.valueOf(chunk.getZ()),
-                "%items%", String.valueOf(items),
-                "%mobs%", String.valueOf(mobs),
-                "%total%", String.valueOf(total)));
+            final int finalItems = items;
+            final int finalMobs = mobs;
+            final int finalTotal = total;
+            sendReply(sender, () -> TextUtil.sendMessage(sender, plugin.getLanguageManager().getWithContext(sender, "inspect-format",
+                    "%world%", chunk.getWorld().getName(),
+                    "%x%", String.valueOf(chunk.getX()),
+                    "%z%", String.valueOf(chunk.getZ()),
+                    "%items%", String.valueOf(finalItems),
+                    "%mobs%", String.valueOf(finalMobs),
+                    "%total%", String.valueOf(finalTotal))));
+        });
     }
 
     private void handleClearChunk(CommandSender sender, String[] args) {
@@ -477,35 +483,51 @@ public class XClearlagCommand implements CommandExecutor, TabCompleter {
 
         ClearTask primaryTask = plugin.getTaskManager().getTaskMap().get("clearlag");
         XConfig.TaskConfig taskCfg = primaryTask != null ? primaryTask.getConfig() : null;
+        boolean needPlayers = taskCfg != null && taskCfg.protectNearPlayer;
 
-        int count = 0;
-        for (Entity entity : chunk.getEntities()) {
-            if (entity == null || !entity.isValid() || entity instanceof Player) {
-                continue;
-            }
-            if (taskCfg != null) {
-                if (!plugin.getClearExecutor().shouldRemove(entity, taskCfg)) {
-                    continue;
-                }
-            } else {
-                if (DEFAULT_PROTECTED_CHUNK_TYPES.contains(entity.getType())) continue;
-                if (entity.getCustomName() != null) continue;
-                if (entity instanceof LivingEntity && ((LivingEntity) entity).isLeashed()) continue;
-                if (!(entity instanceof Item) && !(entity instanceof LivingEntity)) continue;
-            }
+        plugin.getClearExecutor().preparePlayerSnapshots(needPlayers, (playersByWorld) -> {
+            Location regionLoc = new Location(chunk.getWorld(), (chunk.getX() << 4) + 8.0, 64.0, (chunk.getZ() << 4) + 8.0);
+            SchedulerUtil.runRegion(plugin, regionLoc, () -> {
+                int count = 0;
+                for (Entity entity : chunk.getEntities()) {
+                    if (entity == null || !entity.isValid() || entity instanceof Player) {
+                        continue;
+                    }
+                    if (taskCfg != null) {
+                        if (!plugin.getClearExecutor().shouldRemove(entity, taskCfg, playersByWorld)) {
+                            continue;
+                        }
+                    } else {
+                        if (DEFAULT_PROTECTED_CHUNK_TYPES.contains(entity.getType())) continue;
+                        if (entity.getCustomName() != null) continue;
+                        if (entity instanceof LivingEntity && ((LivingEntity) entity).isLeashed()) continue;
+                        if (!(entity instanceof Item) && !(entity instanceof LivingEntity)) continue;
+                    }
 
-            SchedulerUtil.runAtEntity(plugin, entity, () -> {
-                if (entity.isValid()) {
                     entity.remove();
+                    count++;
+                }
+
+                final int removed = count;
+                sendReply(sender, () -> TextUtil.sendMessage(sender, plugin.getLanguageManager().getWithContext(sender, "clearchunk-success",
+                        "%count%", String.valueOf(removed),
+                        "%x%", String.valueOf(chunk.getX()),
+                        "%z%", String.valueOf(chunk.getZ()))));
+            });
+        });
+    }
+
+    private void sendReply(CommandSender sender, Runnable action) {
+        if (sender instanceof Player) {
+            Player player = (Player) sender;
+            SchedulerUtil.runForPlayer(plugin, player, () -> {
+                if (player.isOnline()) {
+                    action.run();
                 }
             });
-            count++;
+        } else {
+            SchedulerUtil.runTask(plugin, action);
         }
-
-        TextUtil.sendMessage(sender, plugin.getLanguageManager().getWithContext(sender, "clearchunk-success",
-                "%count%", String.valueOf(count),
-                "%x%", String.valueOf(chunk.getX()),
-                "%z%", String.valueOf(chunk.getZ())));
     }
 
     private void handleTpChunk(CommandSender sender, String[] args) {

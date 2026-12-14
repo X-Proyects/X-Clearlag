@@ -177,7 +177,7 @@ public class XClearlag extends JavaPlugin {
             public void onPlayerJoin(PlayerJoinEvent event) {
                 Player player = event.getPlayer();
                 if (!player.isOp() && !player.hasPermission("xclearlag.admin")) return;
-                if (!getConfig().getBoolean("updates.notify-on-join", true)) return;
+                if (configManager == null || !configManager.get().general.notifyUpdatesOnJoin) return;
                 if (updateChecker == null || !updateChecker.isUpdateAvailable()) return;
 
                 DebugLogger.debug("UpdateListener", "Notifying admin " + player.getName() + " about update");
@@ -210,7 +210,7 @@ public class XClearlag extends JavaPlugin {
         DebugLogger.debug("Services", "TPSMonitor scheduled (every tick).");
 
         commandDispatcher = new CommandDispatcher(this);
-        bossBarManager = new BossBarManager(configManager);
+        bossBarManager = new BossBarManager(this, configManager);
         cleanupNotifier = new CleanupNotifier(languageManager, bossBarManager, getLogger());
 
         metricsTracker = new Metrics(tpsMonitor);
@@ -237,36 +237,46 @@ public class XClearlag extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        DebugLogger.debug("Init", "Plugin disabling...");
+        try {
+            DebugLogger.debug("Init", "Plugin disabling...");
+        } catch (Throwable ignored) {}
+
         if (taskManager != null) {
-            taskManager.stopAll();
+            try { taskManager.stopAll(); } catch (Throwable ignored) {}
         }
         if (tpsCleanupService != null) {
-            tpsCleanupService.stop();
+            try { tpsCleanupService.stop(); } catch (Throwable ignored) {}
         }
         if (tpsMonitorTask != null) {
-            SchedulerUtil.cancelTask(tpsMonitorTask);
+            try { SchedulerUtil.cancelTask(tpsMonitorTask); } catch (Throwable ignored) {}
             tpsMonitorTask = null;
         }
         if (bossBarManager != null) {
-            bossBarManager.hide();
+            try { bossBarManager.hide(); } catch (Throwable ignored) {}
         }
         if (commandFilterListener != null) {
-            commandFilterListener.unregister();
+            try { commandFilterListener.unregister(); } catch (Throwable ignored) {}
             commandFilterListener = null;
         }
         if (bStatsMetrics != null) {
-            bStatsMetrics.shutdown();
+            try { bStatsMetrics.shutdown(); } catch (Throwable ignored) {}
             bStatsMetrics = null;
         }
-        DebugLogger.shutdown(this);
+        try {
+            DebugLogger.shutdown(this);
+        } catch (Throwable ignored) {}
 
-        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
-                "&8[&bX-Clearlag&8] &7----------------------------------------------"));
-        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
-                "&8[&bX-Clearlag&8]   &cDisabled v" + getDescription().getVersion() + "! Out."));
-        Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(
-                "&8[&bX-Clearlag&8] &7----------------------------------------------"));
+        sendDisableBanner("&8[&bX-Clearlag&8] &7----------------------------------------------");
+        sendDisableBanner("&8[&bX-Clearlag&8]   &cDisabled v" + getDescription().getVersion() + "! Out.");
+        sendDisableBanner("&8[&bX-Clearlag&8] &7----------------------------------------------");
+    }
+
+    private void sendDisableBanner(String line) {
+        try {
+            Bukkit.getConsoleSender().sendMessage(TextUtil.translateColors(line));
+        } catch (Throwable ignored) {
+            Bukkit.getConsoleSender().sendMessage(org.bukkit.ChatColor.translateAlternateColorCodes('&', line));
+        }
     }
 
     private void setupMetrics() {

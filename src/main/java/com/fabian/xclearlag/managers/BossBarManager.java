@@ -1,22 +1,31 @@
 package com.fabian.xclearlag.managers;
 
+import com.fabian.xapi.scheduler.SchedulerUtil;
+import com.fabian.xapi.scheduler.ServerSupport;
 import com.fabian.xapi.utils.BossBarUtil;
 import com.fabian.xclearlag.utils.DebugLogger;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
 
 /**
  * Manages the countdown BossBar display via X-API's multi-version BossBarUtil
- * (supporting 1.9+ BossBar and 1.8.8 ActionBar fallback) while preventing
+ * (supporting 1.9-26.4+ BossBar and 1.8.8 ActionBar fallback) while preventing
  * multiple concurrent tasks from overwriting each other's countdown bar.
  */
 public class BossBarManager {
 
+    private final Plugin plugin;
     private final ConfigManager configManager;
     private volatile String activeTaskName;
 
-    public BossBarManager(ConfigManager configManager) {
+    public BossBarManager(Plugin plugin, ConfigManager configManager) {
+        this.plugin = plugin;
         this.configManager = configManager;
+    }
+
+    public BossBarManager(ConfigManager configManager) {
+        this(null, configManager);
     }
 
     public void update(String taskName, int secondsLeft, int totalSeconds, int maxWarningSeconds) {
@@ -43,15 +52,25 @@ public class BossBarManager {
         }
         activeTaskName = effectiveTaskName;
 
-        double progress = (displayWindow > 0) ? (double) secondsLeft / displayWindow : 0.0;
-        progress = Math.max(0.0, Math.min(1.0, progress));
+        double rawProgress = (displayWindow > 0) ? (double) secondsLeft / displayWindow : 0.0;
+        final double progress = Math.max(0.0, Math.min(1.0, rawProgress));
 
-        String title = config.general.bossBarTitle.replace("%time%", String.valueOf(secondsLeft));
-        String color = config.general.bossBarColor;
-        String style = config.general.bossBarStyle;
+        final String title = config.general.bossBarTitle.replace("%time%", String.valueOf(secondsLeft));
+        final String color = config.general.bossBarColor;
+        final String style = config.general.bossBarStyle;
 
+        final boolean folia = ServerSupport.isFolia() && plugin != null && plugin.isEnabled();
         for (Player player : Bukkit.getOnlinePlayers()) {
-            BossBarUtil.show(player, title, progress, color, style);
+            if (player == null || !player.isOnline()) continue;
+            if (folia) {
+                SchedulerUtil.runForPlayer(plugin, player, () -> {
+                    if (player.isOnline()) {
+                        BossBarUtil.show(player, title, progress, color, style);
+                    }
+                });
+            } else {
+                BossBarUtil.show(player, title, progress, color, style);
+            }
         }
     }
 

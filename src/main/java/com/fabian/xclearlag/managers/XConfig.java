@@ -7,9 +7,40 @@ import com.fabian.xclearlag.utils.DebugLogger;
 import java.util.*;
 
 /**
- * Clean container for modular plugin settings.
+ * Clean container for modular plugin settings with cross-version EntityType alias normalization (1.8.8 - 26.4+).
  */
 public class XConfig {
+
+    private static final Map<String, String[]> ENTITY_ALIASES = buildEntityAliases();
+
+    private static Map<String, String[]> buildEntityAliases() {
+        Map<String, String[]> map = new HashMap<>();
+        registerAliasPair(map, "DROPPED_ITEM", "ITEM");
+        registerAliasPair(map, "THROWN_EXP_BOTTLE", "EXPERIENCE_BOTTLE");
+        registerAliasPair(map, "SNOWMAN", "SNOW_GOLEM");
+        registerAliasPair(map, "MUSHROOM_COW", "MOOSHROOM");
+        registerAliasPair(map, "LEASH_HITCH", "LEASH_KNOT");
+        registerAliasPair(map, "LIGHTNING", "LIGHTNING_BOLT");
+        registerAliasPair(map, "ENDER_CRYSTAL", "END_CRYSTAL");
+        registerAliasPair(map, "FISHING_HOOK", "FISHING_BOBBER");
+        registerAliasPair(map, "PIG_ZOMBIE", "ZOMBIFIED_PIGLIN");
+        registerAliasPair(map, "MINECART_TNT", "TNT_MINECART");
+        registerAliasPair(map, "MINECART_CHEST", "CHEST_MINECART");
+        registerAliasPair(map, "MINECART_HOPPER", "HOPPER_MINECART");
+        registerAliasPair(map, "MINECART_FURNACE", "FURNACE_MINECART");
+        registerAliasPair(map, "MINECART_COMMAND", "COMMAND_BLOCK_MINECART");
+        registerAliasPair(map, "MINECART_MOB_SPAWNER", "SPAWNER_MINECART");
+        // In 1.20.5 - 1.21.4 Bukkit merged SPLASH_POTION and LINGERING_POTION into POTION
+        map.put("SPLASH_POTION", new String[]{"POTION"});
+        map.put("LINGERING_POTION", new String[]{"POTION"});
+        map.put("POTION", new String[]{"SPLASH_POTION", "LINGERING_POTION"});
+        return Collections.unmodifiableMap(map);
+    }
+
+    private static void registerAliasPair(Map<String, String[]> map, String legacyName, String modernName) {
+        map.put(legacyName, new String[]{modernName});
+        map.put(modernName, new String[]{legacyName});
+    }
 
     public final GeneralSettings general;
     public final TpsSettings tps;
@@ -25,6 +56,7 @@ public class XConfig {
             config.getString("language", "en"),
             config.getStringList("worlds.blacklist"),
             config.getBoolean("updates.check", true),
+            config.getBoolean("updates.notify-on-join", true),
             config.getBoolean("debug", false),
             config.getBoolean("metrics", true),
             config.getBoolean("bossbar.enabled", false),
@@ -69,9 +101,9 @@ public class XConfig {
             config.getBoolean("spawn-limiter.enabled", false),
             Math.max(0, config.getInt("spawn-limiter.max-mobs-per-chunk", 30)),
             Math.max(0, config.getInt("spawn-limiter.max-same-type-per-chunk", 12)),
-            normalizeUpperSet(config.getStringList("spawn-limiter.ignored-reasons")),
-            normalizeUpperSet(config.getStringList("spawn-limiter.protected-entities")),
-            normalizeUpperSet(config.getStringList("spawn-limiter.limited-entities"))
+            normalizeUpperSet(config.getStringList("spawn-limiter.ignored-reasons"), false),
+            normalizeUpperSet(config.getStringList("spawn-limiter.protected-entities"), true),
+            normalizeUpperSet(config.getStringList("spawn-limiter.limited-entities"), true)
         );
 
         ConfigurationSection taskSection = config.getConfigurationSection("tasks");
@@ -94,15 +126,38 @@ public class XConfig {
         return worldName != null && disabledWorldsLower.contains(worldName.toLowerCase(Locale.ROOT));
     }
 
-    private static Set<String> normalizeUpperSet(List<String> raw) {
+    private static Set<String> normalizeUpperSet(List<String> raw, boolean expandEntityAliases) {
         if (raw == null || raw.isEmpty()) return Collections.emptySet();
         Set<String> out = new HashSet<>();
         for (String item : raw) {
             if (item != null && !item.trim().isEmpty()) {
-                out.add(item.trim().toUpperCase(Locale.ROOT));
+                String upper = item.trim().toUpperCase(Locale.ROOT);
+                out.add(upper);
+                if (expandEntityAliases) {
+                    String[] aliases = ENTITY_ALIASES.get(upper);
+                    if (aliases != null) {
+                        Collections.addAll(out, aliases);
+                    }
+                }
             }
         }
         return Collections.unmodifiableSet(out);
+    }
+
+    private static List<String> normalizeUpperListWithAliases(List<String> raw) {
+        if (raw == null || raw.isEmpty()) return Collections.emptyList();
+        Set<String> unique = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item != null && !item.trim().isEmpty()) {
+                String upper = item.trim().toUpperCase(Locale.ROOT);
+                unique.add(upper);
+                String[] aliases = ENTITY_ALIASES.get(upper);
+                if (aliases != null) {
+                    Collections.addAll(unique, aliases);
+                }
+            }
+        }
+        return Collections.unmodifiableList(new ArrayList<>(unique));
     }
 
     public static class SpawnLimiterSettings {
@@ -170,8 +225,8 @@ public class XConfig {
             this.protectNearPlayer = section.getBoolean("protect-near-player", false);
             this.nearPlayerRadius = Math.max(0, section.getInt("near-player-radius", 16));
             this.countdown = section.getIntegerList("countdown");
-            this.entities = normalizeUpperList(section.getStringList("entities"));
-            this.protectedEntities = normalizeUpperList(section.getStringList("protected-entities"));
+            this.entities = normalizeUpperListWithAliases(section.getStringList("entities"));
+            this.protectedEntities = normalizeUpperListWithAliases(section.getStringList("protected-entities"));
             this.commands = section.getStringList("commands");
 
             ConfigurationSection ccSection = section.getConfigurationSection("countdown-commands");
@@ -182,17 +237,6 @@ public class XConfig {
                     } catch (NumberFormatException ignored) {}
                 }
             }
-        }
-
-        private static List<String> normalizeUpperList(List<String> raw) {
-            if (raw == null || raw.isEmpty()) return Collections.emptyList();
-            List<String> out = new ArrayList<>(raw.size());
-            for (String item : raw) {
-                if (item != null && !item.trim().isEmpty()) {
-                    out.add(item.trim().toUpperCase(Locale.ROOT));
-                }
-            }
-            return Collections.unmodifiableList(out);
         }
     }
 }
